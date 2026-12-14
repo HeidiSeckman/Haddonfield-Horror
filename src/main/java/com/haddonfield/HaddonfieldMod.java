@@ -4,6 +4,8 @@ import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
 import net.minecraft.entity.*;
+import net.minecraft.entity.effect.*;
+import net.minecraft.entity.mob.HostileEntity;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.registry.*;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -36,30 +38,38 @@ public class HaddonfieldMod implements ModInitializer {
             for (ServerPlayerEntity p : w.getPlayers()) {
                 HaddonfieldTown.build(w, p.getBlockPos());
                 HaddonfieldExtras.tick(w, p);
+                clearMonstersInTown(w, p);
                 tickMyers(w, p);
             }
         });
     }
 
+    private void clearMonstersInTown(ServerWorld w, ServerPlayerEntity p) {
+        if (w.getTime() % 20 != 0) return;
+        Box area = p.getBoundingBox().expand(64);
+        for (HostileEntity mob : w.getEntitiesByClass(HostileEntity.class, area, m -> !(m instanceof MichaelMyersEntity))) {
+            int sx = Math.floorDiv(mob.getBlockX(), 64), sz = Math.floorDiv(mob.getBlockZ(), 64);
+            int lx = Math.floorMod(mob.getBlockX(), 64), lz = Math.floorMod(mob.getBlockZ(), 64);
+            int type = Math.floorMod(sx * 3 + sz * 5, 4);
+            boolean onRoad = (lx >= 27 && lx <= 37) || (lz >= 27 && lz <= 37);
+            boolean inSafeTown = (type != 0 && type != 1);
+            if (onRoad || inSafeTown) mob.discard();
+        }
+    }
+
     private void tickMyers(ServerWorld w, ServerPlayerEntity p) {
         UUID id = p.getUuid();
-        // Give player 45 seconds (900 ticks) of peace when joining so you never get spawn-killed
-        int grace = GRACE_TICKS.computeIfAbsent(id, k -> 900);
-        if (grace > 0) {
-            GRACE_TICKS.put(id, grace - 1);
-            return;
-        }
+        int grace = GRACE_TICKS.computeIfAbsent(id, k -> 600);
+        if (grace > 0) { GRACE_TICKS.put(id, grace - 1); return; }
 
         MichaelMyersEntity s = (SHAPES.containsKey(id) && w.getEntity(SHAPES.get(id)) instanceof MichaelMyersEntity m && m.isAlive()) ? m : null;
         if (s == null) SHAPES.remove(id);
 
-        // Spawn 28 blocks down the street every ~45 seconds (900 ticks)
-        if (s == null && w.getTime() % 900 == 0) {
+        if (s == null && w.getTime() % 800 == 0) {
             Vec3d lk = p.getRotationVec(1.0f);
-            BlockPos pos = w.getTopPosition(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,
-                BlockPos.ofFloored(p.getX() + lk.x * 28 + 4, p.getY(), p.getZ() + lk.z * 28 + 4));
+            BlockPos pos = BlockPos.ofFloored(p.getX() + lk.x * 26 + 3, 64, p.getZ() + lk.z * 26 + 3);
             s = new MichaelMyersEntity(MICHAEL_MYERS, w);
-            s.refreshPositionAndAngles(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 0, 0);
+            s.refreshPositionAndAngles(pos.getX() + 0.5, 64, pos.getZ() + 0.5, 0, 0);
             s.setCustomName(Text.literal("Michael Myers").formatted(Formatting.DARK_RED, Formatting.BOLD));
             s.setCustomNameVisible(true);
             s.setPersistent();
@@ -68,7 +78,12 @@ public class HaddonfieldMod implements ModInitializer {
         }
 
         if (s != null) {
-            if (s.distanceTo(p) < 28.0 && p.canSee(s)) CHASE_TICKS.put(id, 140);
+            double dist = s.distanceTo(p);
+            if (dist < 30.0 && p.canSee(s)) CHASE_TICKS.put(id, 160);
+            if (dist < 16.0 && w.getTime() % 30 == 0) {
+                w.playSound(null, p.getBlockPos(), SoundEvents.ENTITY_WARDEN_HEARTBEAT, SoundCategory.HOSTILE, 0.9f, 0.8f);
+                p.addStatusEffect(new StatusEffectInstance(StatusEffects.DARKNESS, 50, 0, false, false));
+            }
             int chase = CHASE_TICKS.getOrDefault(id, 0);
             if (chase > 0) {
                 CHASE_TICKS.put(id, chase - 1);
@@ -76,13 +91,12 @@ public class HaddonfieldMod implements ModInitializer {
                     int step = (int) ((w.getTime() / 4) % 10);
                     float pitch = PIANO_NOTES[step];
                     w.playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.BLOCK_NOTE_BLOCK_HARP.value(), SoundCategory.MASTER, 1.0f, pitch);
-                    w.playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.BLOCK_NOTE_BLOCK_CHIME.value(), SoundCategory.MASTER, 0.8f, pitch);
                     if (step == 0 || step == 3 || step == 6) {
                         w.playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), SoundCategory.MASTER, 1.0f, 0.55f);
                     }
                 }
-                if (w.getTime() % 20 == 0) {
-                    w.spawnParticles(ParticleTypes.LARGE_SMOKE, s.getX(), s.getY() + 1.0, s.getZ(), 5, 0.25, 0.5, 0.25, 0.01);
+                if (w.getTime() % 15 == 0) {
+                    w.spawnParticles(ParticleTypes.LARGE_SMOKE, s.getX(), s.getY() + 1.0, s.getZ(), 6, 0.25, 0.5, 0.25, 0.01);
                 }
             }
         }
